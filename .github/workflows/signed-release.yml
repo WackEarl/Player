@@ -1,4 +1,4 @@
-name: Android Build APK
+name: Signed Release APK
 
 # Only runs for version tags (for example v0.222-rc2). Nothing else triggers it.
 on:
