@@ -761,6 +761,25 @@ class Utils {
         return Math.max(min, Math.min(scaleFactor, 2.0f));
     }
 
+    /**
+     * New translation that keeps the content point under the focus fixed while the scale changes.
+     * Focus is relative to the view center; the view scales around its center.
+     */
+    public static float pivotTranslation(float translation, float focus, float oldScale, float newScale) {
+        if (oldScale <= 0f)
+            return translation;
+        return focus - (newScale / oldScale) * (focus - translation);
+    }
+
+    /**
+     * Limits the translation so the scaled content never leaves a gap at the view edges.
+     * If the content is not larger than the view along this axis, no translation is allowed.
+     */
+    public static float clampTranslation(float translation, float scaledContentSize, float viewSize) {
+        final float max = Math.max(0f, (scaledContentSize - viewSize) / 2f);
+        return Math.max(-max, Math.min(translation, max));
+    }
+
     public static boolean isTablet(Context context) {
         return context.getResources().getConfiguration().smallestScreenWidthDp >= 720;
     }
