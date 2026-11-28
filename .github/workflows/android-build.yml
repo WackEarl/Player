@@ -1,5 +1,6 @@
 name: Android Build APK
 
+# Only runs for version tags (for example v0.222-rc2). Nothing else triggers it.
 on:
   push:
     tags:
@@ -8,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
@@ -15,28 +18,43 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
           cache: gradle
 
-      - run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > ${GITHUB_WORKSPACE}/keystore.jks
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "KEYSTORE_BASE64 is not set"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/keystore.jks"
 
-      - run: ./gradlew assembleRelease bundleRelease
-          -Pandroid.injected.signing.store.file=${GITHUB_WORKSPACE}/keystore.jks
-          -Pandroid.injected.signing.store.password=${{ secrets.KEYSTORE_PASSWORD }}
-          -Pandroid.injected.signing.key.alias=key
-          -Pandroid.injected.signing.key.password=${{ secrets.KEYSTORE_PASSWORD }}
+      - name: Build signed APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_PASSWORD" || { echo "KEYSTORE_PASSWORD is not set"; exit 1; }
+          ./gradlew assembleLatestUniversalRelease \
+            -Pandroid.injected.signing.store.file="${RUNNER_TEMP}/keystore.jks" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias=key \
+            -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD"
+
+      - name: Show APK signing certificate
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/latestUniversal/release/*.apk | grep -E 'Signer #1 certificate (DN|SHA-256)'
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/keystore.jks"
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            app/build/outputs/apk/latestUniversal/release/*.apk
-            app/build/outputs/apk/legacyUniversal/release/*.apk
-          prerelease: true
-          draft: true
+          files: app/build/outputs/apk/latestUniversal/release/*.apk
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          draft: false
 
       - uses: actions/upload-artifact@v4
         with:
           name: release
-          path: |
-            app/build/outputs/apk/*/release/*.apk
-            app/build/outputs/bundle/*/*.aab
+          path: app/build/outputs/apk/latestUniversal/release/*.apk
