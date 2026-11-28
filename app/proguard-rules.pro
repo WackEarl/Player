@@ -34,3 +34,8 @@
 -keepclassmembers class androidx.media3.ui.PlayerControlView {
     private androidx.media3.ui.TrackNameProvider trackNameProvider;
 }
+
+# Stored in the "positions" file via Java serialization, the class name must stay stable
+-keep class com.brouken.player.ResumePositions$Entry {
+    *;
+}

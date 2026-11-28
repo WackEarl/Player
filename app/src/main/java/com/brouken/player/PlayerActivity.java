@@ -198,6 +198,9 @@ public class PlayerActivity extends Activity {
     static final String API_SUBS_NAME = "subs.name";
     static final String API_TITLE = "title";
     static final String API_END_BY = "end_by";
+
+    private static final String STATE_MEDIA_URI = "mediaUri";
+    private static final String STATE_MEDIA_TYPE = "mediaType";
     boolean apiAccess;
     boolean apiAccessPartial;
     String apiTitle;
@@ -251,6 +254,14 @@ public class PlayerActivity extends Activity {
         final Intent launchIntent = getIntent();
         final String action = launchIntent.getAction();
         final String type = launchIntent.getType();
+
+        // The last media is not stored in the preferences, only kept across activity recreation
+        if (savedInstanceState != null) {
+            final String savedMediaUri = savedInstanceState.getString(STATE_MEDIA_URI);
+            if (savedMediaUri != null) {
+                mPrefs.restoreMedia(Uri.parse(savedMediaUri), savedInstanceState.getString(STATE_MEDIA_TYPE));
+            }
+        }
 
         if ("com.brouken.player.action.SHORTCUT_VIDEOS".equals(action)) {
             openFile(Utils.getMoviesFolderUri());
@@ -715,6 +726,15 @@ public class PlayerActivity extends Activity {
             if (useMediaStore()) {
                 Utils.scanMediaStorage(this);
             }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (mPrefs.persistentMode && mPrefs.mediaUri != null) {
+            outState.putString(STATE_MEDIA_URI, mPrefs.mediaUri.toString());
+            outState.putString(STATE_MEDIA_TYPE, mPrefs.mediaType);
         }
     }
 
