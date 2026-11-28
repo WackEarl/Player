@@ -55,6 +55,10 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
     private final ScaleGestureDetector mScaleDetector;
     private float mScaleFactor = 1.f;
     private float mScaleFactorFit;
+    private float mTranslationX = 0.f;
+    private float mTranslationY = 0.f;
+    private float mLastFocusX;
+    private float mLastFocusY;
     Rect systemGestureExclusionRect = new Rect();
 
     public final Runnable textClearRunnable = () -> {
@@ -316,8 +320,21 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
 
         if (canScale) {
             final float factor = scaleGestureDetector.getScaleFactor();
+            final float oldScale = mScaleFactor;
             mScaleFactor *= factor + (1 - factor) / 3 * 2;
             mScaleFactor = Utils.normalizeScaleFactor(mScaleFactor, mScaleFactorFit);
+
+            // Zoom around the focal point (relative to the view center), then follow the
+            // focal point as it moves (two-finger pan).
+            final float focusX = scaleGestureDetector.getFocusX();
+            final float focusY = scaleGestureDetector.getFocusY();
+            final float relX = focusX - getWidth() / 2f;
+            final float relY = focusY - getHeight() / 2f;
+            mTranslationX = Utils.pivotTranslation(mTranslationX, relX, oldScale, mScaleFactor) + (focusX - mLastFocusX);
+            mTranslationY = Utils.pivotTranslation(mTranslationY, relY, oldScale, mScaleFactor) + (focusY - mLastFocusY);
+            mLastFocusX = focusX;
+            mLastFocusY = focusY;
+            clampTranslation();
             setScale(mScaleFactor);
             restoreSurfaceView();
             clearIcon();
@@ -333,6 +350,10 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
             return false;
 
         mScaleFactor = getVideoSurfaceView().getScaleX();
+        mTranslationX = getVideoSurfaceView().getTranslationX();
+        mTranslationY = getVideoSurfaceView().getTranslationY();
+        mLastFocusX = scaleGestureDetector.getFocusX();
+        mLastFocusY = scaleGestureDetector.getFocusY();
         if (getResizeMode() != AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
             canScale = false;
             setAspectRatioListener((targetAspectRatio, naturalAspectRatio, aspectRatioMismatch) -> {
@@ -357,6 +378,8 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
         if (PlayerActivity.locked)
             return;
         if (mScaleFactor - mScaleFactorFit < 0.001) {
+            mTranslationX = 0.f;
+            mTranslationY = 0.f;
             setScale(1.f);
             setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
 
@@ -367,6 +390,12 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
             showController();
         }
         restoreSurfaceView();
+    }
+
+    private void clampTranslation() {
+        final View surface = getVideoSurfaceView();
+        mTranslationX = Utils.clampTranslation(mTranslationX, surface.getWidth() * mScaleFactor, getWidth());
+        mTranslationY = Utils.clampTranslation(mTranslationY, surface.getHeight() * mScaleFactor, getHeight());
     }
 
     private void restoreSurfaceView() {
@@ -413,6 +442,12 @@ public class CustomPlayerView extends PlayerView implements GestureDetector.OnGe
             try {
                 videoSurfaceView.setScaleX(scale);
                 videoSurfaceView.setScaleY(scale);
+                if (scale == 1.f) {
+                    mTranslationX = 0.f;
+                    mTranslationY = 0.f;
+                }
+                videoSurfaceView.setTranslationX(mTranslationX);
+                videoSurfaceView.setTranslationY(mTranslationY);
             } catch (IllegalArgumentException e) {
                 e.printStackTrace();
             }
