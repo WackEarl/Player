@@ -10,11 +10,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
-import java.util.LinkedHashMap;
-import java.util.Set;
 
 class Prefs {
     // Previously used
@@ -22,6 +19,7 @@ class Prefs {
     // private static final String PREF_KEY_AUDIO_TRACK_FFMPEG = "audioTrackFfmpeg";
     // private static final String PREF_KEY_SUBTITLE_TRACK = "subtitleTrack";
 
+    // The last opened media is no longer persisted, the keys are only used to delete old values
     private static final String PREF_KEY_MEDIA_URI = "mediaUri";
     private static final String PREF_KEY_MEDIA_TYPE = "mediaType";
     private static final String PREF_KEY_BRIGHTNESS = "brightness";
@@ -82,7 +80,15 @@ class Prefs {
     public boolean subtitleStyleEmbedded = true;
     public boolean subtitleStyleBold = false;
 
-    private LinkedHashMap positions;
+    private static final ResumePositions.TrailResolver TRAIL_RESOLVER = uriString -> {
+        final Uri uri = Uri.parse(uriString);
+        if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || uri.getPath() == null)
+            return null;
+        final String trail = SubtitleUtils.getTrailPathFromUri(uri);
+        return (trail == null || trail.length() < 1) ? null : trail;
+    };
+
+    private ResumePositions positions;
 
     public boolean persistentMode = true;
     public long nonPersitentPosition = -1L;
@@ -95,10 +101,12 @@ class Prefs {
     }
 
     private void loadSavedPreferences() {
-        if (mSharedPreferences.contains(PREF_KEY_MEDIA_URI))
-            mediaUri = Uri.parse(mSharedPreferences.getString(PREF_KEY_MEDIA_URI, null));
-        if (mSharedPreferences.contains(PREF_KEY_MEDIA_TYPE))
-            mediaType = mSharedPreferences.getString(PREF_KEY_MEDIA_TYPE, null);
+        if (mSharedPreferences.contains(PREF_KEY_MEDIA_URI) || mSharedPreferences.contains(PREF_KEY_MEDIA_TYPE)) {
+            mSharedPreferences.edit()
+                    .remove(PREF_KEY_MEDIA_URI)
+                    .remove(PREF_KEY_MEDIA_TYPE)
+                    .apply();
+        }
         brightness = mSharedPreferences.getInt(PREF_KEY_BRIGHTNESS, brightness);
         firstRun = mSharedPreferences.getBoolean(PREF_KEY_FIRST_RUN, firstRun);
         if (mSharedPreferences.contains(PREF_KEY_SUBTITLE_URI))
@@ -147,19 +155,12 @@ class Prefs {
                 mediaType = context.getContentResolver().getType(mediaUri);
             }
         }
+    }
 
-        if (persistentMode) {
-            final SharedPreferences.Editor sharedPreferencesEditor = mSharedPreferences.edit();
-            if (mediaUri == null)
-                sharedPreferencesEditor.remove(PREF_KEY_MEDIA_URI);
-            else
-                sharedPreferencesEditor.putString(PREF_KEY_MEDIA_URI, mediaUri.toString());
-            if (mediaType == null)
-                sharedPreferencesEditor.remove(PREF_KEY_MEDIA_TYPE);
-            else
-                sharedPreferencesEditor.putString(PREF_KEY_MEDIA_TYPE, mediaType);
-            sharedPreferencesEditor.apply();
-        }
+    /** Restores the media of this session (from saved instance state) without touching other state. */
+    public void restoreMedia(final Uri uri, final String type) {
+        mediaUri = uri;
+        mediaType = type;
     }
 
     public void updateSubtitle(final Uri uri) {
@@ -179,9 +180,6 @@ class Prefs {
     public void updatePosition(final long position) {
         if (mediaUri == null)
             return;
-
-        while (positions.size() > 100)
-            positions.remove(positions.keySet().toArray()[0]);
 
         if (persistentMode) {
             positions.put(mediaUri.toString(), position);
@@ -215,28 +213,25 @@ class Prefs {
     }
 
     private void savePositions() {
-        try {
-            FileOutputStream fos = mContext.openFileOutput("positions", Context.MODE_PRIVATE);
-            ObjectOutputStream os = new ObjectOutputStream(fos);
-            os.writeObject(positions);
-            os.close();
-            fos.close();
+        try (FileOutputStream fos = mContext.openFileOutput("positions", Context.MODE_PRIVATE)) {
+            positions.write(fos);
         } catch (Exception e) {
             e.printStackTrace();
         }
     }
 
     private void loadPositions() {
-        try {
-            FileInputStream fis = mContext.openFileInput("positions");
-            ObjectInputStream is = new ObjectInputStream(fis);
-            positions = (LinkedHashMap) is.readObject();
-            is.close();
-            fis.close();
+        try (FileInputStream fis = mContext.openFileInput("positions")) {
+            positions = ResumePositions.read(fis, TRAIL_RESOLVER);
+        } catch (FileNotFoundException e) {
+            positions = new ResumePositions(TRAIL_RESOLVER);
         } catch (Exception e) {
             e.printStackTrace();
-            positions = new LinkedHashMap(10);
+            positions = new ResumePositions(TRAIL_RESOLVER);
         }
+        // Rewrite files from older versions (plain URI keys) in the hashed format
+        if (positions.wasMigrated())
+            savePositions();
     }
 
     public long getPosition() {
@@ -244,30 +239,7 @@ class Prefs {
             return nonPersitentPosition;
         }
 
-        Object val = positions.get(mediaUri.toString());
-        if (val != null)
-            return (long) val;
-
-        // Return position for uri from limited scope (loaded after using Next action)
-        if (ContentResolver.SCHEME_CONTENT.equals(mediaUri.getScheme())) {
-            final String searchPath = SubtitleUtils.getTrailPathFromUri(mediaUri);
-            if (searchPath == null || searchPath.length() < 1)
-                return 0L;
-            final Set<String> keySet = positions.keySet();
-            final Object[] keys = keySet.toArray();
-            for (int i = keys.length; i > 0; i--) {
-                final String key = (String) keys[i - 1];
-                final Uri uri = Uri.parse(key);
-                if (ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
-                    final String keyPath = SubtitleUtils.getTrailPathFromUri(uri);
-                    if (searchPath.equals(keyPath)) {
-                        return (long) positions.get(key);
-                    }
-                }
-            }
-        }
-
-        return 0L;
+        return positions.get(mediaUri.toString());
     }
 
     public void updateOrientation() {
